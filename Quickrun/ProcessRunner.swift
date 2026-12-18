@@ -58,13 +58,24 @@ final class ProcessRunner {
 
         outputPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
-            guard !data.isEmpty, let text = String(data: data, encoding: .utf8) else { return }
+            guard !data.isEmpty else {
+                // Empty data means EOF. The handler must be removed, otherwise it is
+                // called again immediately, in a loop that uses a full CPU core.
+                // Daemons such as httpd close stderr while they keep running.
+                handle.readabilityHandler = nil
+                return
+            }
+            guard let text = String(data: data, encoding: .utf8) else { return }
             DispatchQueue.main.async { self?.onOutput?(text) }
         }
 
         errorPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
-            guard !data.isEmpty, let text = String(data: data, encoding: .utf8) else { return }
+            guard !data.isEmpty else {
+                handle.readabilityHandler = nil  // EOF, see above
+                return
+            }
+            guard let text = String(data: data, encoding: .utf8) else { return }
             // Prefix stderr lines so they're distinguishable in the log view
             DispatchQueue.main.async { self?.onOutput?("[stderr] " + text) }
         }
